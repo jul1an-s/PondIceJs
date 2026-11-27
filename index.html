@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Pond ice</title>
+<link rel="icon" href="data:,">
+<script>try { if (localStorage.getItem('pondice.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
+<link rel="stylesheet" href="web/vendor/leaflet.css">
+<link rel="stylesheet" href="web/style.css">
+<script src="web/vendor/leaflet.js"></script>
+<script src="web/vendor/plotly-basic.min.js"></script>
+<script type="module" src="web/app.js"></script>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="title">Pond ice</h1>
+    <p class="sub" id="subtitle">How thick is the ice? Two lake models, fed with the weather forecast.</p>
+  </div>
+  <nav>
+    <button type="button" id="share" class="pill" title="Copy a link to this pond">Share</button>
+    <button type="button" id="open-setup" class="pill" title="Location, pond and forecast settings">Settings</button>
+    <button type="button" id="theme" class="pill" title="Switch between dark and light">Light</button>
+  </nav>
+</header>
+
+<main>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <section id="summary" class="cards" hidden>
+    <div class="card"><div class="label" id="now-label">Ice now</div><div class="big" id="now-value">–</div><div class="small" id="now-detail"></div></div>
+    <div class="card"><div class="label" id="end-label">In 7 days</div><div class="big" id="end-value">–</div><div class="small" id="end-detail"></div></div>
+    <div class="card"><div class="label">Air</div><div class="big" id="air-value">–</div><div class="small" id="air-detail"></div></div>
+  </section>
+
+  <section id="welcome" class="panel" hidden>
+    <h2>Where is your pond?</h2>
+    <p>Click on the map in the settings below to place it, or open a link someone shared with you.</p>
+  </section>
+
+  <section id="results" class="panel">
+    <div id="status" class="status"></div>
+    <div id="error" class="error" hidden></div>
+    <div id="chart" class="chart"></div>
+    <div class="tools" id="chart-tools" hidden>
+      <button type="button" id="range-recent" class="pill small-pill">2 weeks</button>
+      <button type="button" id="range-all" class="pill small-pill">Whole season</button>
+      <span class="note" id="tz-note"></span>
+    </div>
+    <div id="warnings"></div>
+  </section>
+
+  <details id="setup" class="panel">
+    <summary>Settings <span class="note">location, pond, forecast</span></summary>
+
+    <h3>Location</h3>
+    <div id="map" aria-label="Map: click to place the pond"></div>
+    <div class="grid3">
+      <label>Name <input id="loc-name" type="text" maxlength="80" placeholder="e.g. Forest pond"></label>
+      <label>Latitude <input id="loc-lat" type="number" step="0.00001" min="-90" max="90"></label>
+      <label>Longitude <input id="loc-lon" type="number" step="0.00001" min="-180" max="180"></label>
+    </div>
+    <div class="buttons">
+      <button type="button" id="geo" class="pill">Use my position</button>
+      <button type="button" id="share2" class="pill">Copy share link</button>
+      <button type="button" id="forget" class="pill quiet">Forget everything</button>
+    </div>
+    <input id="share-link" type="text" readonly hidden aria-label="Share link">
+    <p class="note">The location and settings stay in this browser (a cookie). A share link carries them after the
+      <code>#</code>, a part of the address that browsers never send to the web server. To get the weather, the page
+      sends the coordinates to Open-Meteo; the map loads its tiles from OpenStreetMap.</p>
+
+    <h3>Forecast</h3>
+    <div class="grid2">
+      <label>Start of the season (water temperature known) <input id="run-start" type="date"></label>
+      <label>Forecast days <input id="run-days" type="number" min="1" max="16" step="1"></label>
+    </div>
+    <p class="note" id="start-note"></p>
+    <label class="check"><input id="run-ensemble" type="checkbox"> Show how sure the forecast is (40 extra runs
+      with the ensemble forecast, shaded band)</label>
+    <div class="buttons">
+      <button type="button" id="run-btn" class="pill primary">Run</button>
+      <label class="file">or use an Open-Meteo CSV file <input id="csv-file" type="file" accept=".csv,text/csv"></label>
+    </div>
+
+    <details id="settings">
+      <summary>Pond <span id="changed" class="note"></span></summary>
+      <div id="settings-form"></div>
+      <div id="settings-errors" class="error" hidden></div>
+      <figure class="profile">
+        <svg id="profile" viewBox="0 0 320 120" role="img" aria-label="Pond cross-section"></svg>
+        <figcaption id="profile-caption" class="note"></figcaption>
+      </figure>
+      <button type="button" id="reset" class="pill quiet">Reset to the original pond</button>
+    </details>
+
+    <details id="measure">
+      <summary>Ice measurements</summary>
+      <textarea id="measurements" rows="4" spellcheck="false" placeholder="2026-11-26 08:00, 3, exact&#10;2026-11-28 09:30, 5, min"></textarea>
+      <p class="note">One per line: date and time, ice thickness in cm, <code>exact</code> or <code>min</code>
+        (at least that thick). Shown on the chart; stored in this browser only.</p>
+      <button type="button" id="download" class="pill quiet">Download the results (CSV)</button>
+    </details>
+  </details>
+</main>
+
+<footer>
+  <p><b>Never trust a model with your safety.</b> Check the ice yourself before you step on it.</p>
+  <p>Models: <a href="http://www.flake.igb-berlin.de/">FLake</a> (MIT) and
+    <a href="https://github.com/Eawag-AppliedSystemAnalysis/Simstrat">Simstrat 3.0.1</a> (GPL-3.0), set up as by
+    <a href="https://github.com/aemon-j/LakeEnsemblR">LakeEnsemblR</a>, running in your browser.
+    <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0).
+    Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.
+    Plotly (MIT), Leaflet (BSD-2). This page: GPL-3.0-or-later.</p>
+</footer>
+</body>
+</html>
