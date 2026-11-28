@@ -10,7 +10,9 @@ import { fetchEnsemble, readEnsemble, splitEnsemble, band } from '../src/prep/en
 import { lerMeanDepth } from '../src/prep/lakeensemblr.js';
 import { runPond, iceTable } from '../src/pipeline.js';
 import { warnings } from '../src/warn.js';
-import { BLANK, sanitize, loadCookie, saveCookie, clearCookie, toHash, fromHash, loadMeasurements, saveMeasurements } from './state.js';
+import { snowFor } from './snow.js';
+import { BLANK, sanitize, loadCookie, saveCookie, clearCookie, toHash, fromHash, loadMeasurements, saveMeasurements,
+  clearMeasurements, loadSampleMeasurements } from './state.js';
 import { drawChart, setRange } from './chart.js';
 
 const theme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
@@ -277,10 +279,34 @@ function parseMeasurements(text) {
   }
   return out;
 }
-function initMeasurements() {
-  $('measurements').value = loadMeasurements();
-  if ($('measurements').value.trim()) $('measure').open = true;
-  $('measurements').addEventListener('input', () => { saveMeasurements($('measurements').value); if (last) render(last); });
+// The sample measurements show until the user types their own, which then hold for this tab.
+let samples = '';
+function showMeasurementSource(own) {
+  $('measure-note').textContent = own
+    ? 'Your own measurements: they replace the samples in this tab and are deleted when it closes.'
+    : 'Sample measurements from the forest pond. Type your own to replace them (for this tab only).';
+  $('samples').hidden = !own;
+}
+async function initMeasurements() {
+  const own = loadMeasurements();
+  $('measurements').addEventListener('input', () => {
+    saveMeasurements($('measurements').value);
+    showMeasurementSource(true);
+    if (last) render(last);
+  });
+  $('samples').addEventListener('click', () => {
+    clearMeasurements();
+    $('measurements').value = samples;
+    showMeasurementSource(false);
+    if (last) render(last);
+  });
+  showMeasurementSource(own !== null);
+  if (own !== null) { $('measurements').value = own; $('measure').open = true; }
+  try { samples = await loadSampleMeasurements(); } catch { samples = ''; }
+  if (own === null && loadMeasurements() === null) {           // nothing typed meanwhile
+    $('measurements').value = samples;
+    if (last) render(last);
+  }
 }
 
 // ---------------------------------------------------------------- weather (downloaded once, then reused)
@@ -309,12 +335,12 @@ function storeWeather() {
 async function weather(kind, q, fetcher) {
   const key = [kind, q.latitude, q.longitude, q.endDate].join('|');
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < WEATHER_TTL && hit.startDate <= q.startDate) return hit.data;
-  const data = await fetcher();
+  if (hit && Date.now() - hit.at < WEATHER_TTL && hit.startDate <= q.startDate) return hit;
+  const entry = { at: Date.now(), startDate: q.startDate, data: await fetcher() };
   cache.delete(key);
-  cache.set(key, { at: Date.now(), startDate: q.startDate, data });
+  cache.set(key, entry);
   storeWeather();
-  return data;
+  return entry;                                    // {at: download time (ms), startDate, data}
 }
 /** The hours of the UTC days first..last. */
 function sliceDays(d, first, last) {
@@ -350,7 +376,7 @@ async function run({ auto = false } = {}) {
   try {
     const now = Date.now();
     const nowHour = Math.floor(now / HOUR) * HOUR;
-    let hourly, start, lat;
+    let hourly, start, lat, weatherAt = null, ensAt = null;
     const extra = [];
     if (csv) {
       hourly = csv.hourly;
@@ -362,8 +388,9 @@ async function run({ auto = false } = {}) {
       const today = isoDate(now);
       const q = { latitude: state.lat, longitude: state.lon, startDate: startDate(), endDate: isoDate(now + 15 * DAY), today };
       status('Getting the weather forecast...');
-      const d = await weather('forecast', q, () => fetchOpenMeteoRange(q));
-      hourly = checkComplete(trimIncomplete(sliceDays(d, startDate(), isoDate(now + (state.days - 1) * DAY)))).hourly;
+      const w = await weather('forecast', q, () => fetchOpenMeteoRange(q));
+      weatherAt = w.at;
+      hourly = checkComplete(trimIncomplete(sliceDays(w.data, startDate(), isoDate(now + (state.days - 1) * DAY)))).hourly;
       lat = state.lat;
       start = startDate() + ' 00:00';
     }
@@ -381,7 +408,9 @@ async function run({ auto = false } = {}) {
       // the members replace the hours of the deterministic run they cover; the chart stops where it stops
       const eq = { latitude: state.lat, longitude: state.lon, startDate: isoDate(now), endDate: isoDate(now + 7 * DAY) };
       status('Getting the ensemble forecast...');
-      const ensHourly = await weather('ensemble', eq, () => fetchEnsemble(eq));
+      const ew = await weather('ensemble', eq, () => fetchEnsemble(eq));
+      const ensHourly = ew.data;
+      ensAt = ew.at;
       const nowIso = new Date(nowHour).toISOString().slice(0, 16);
       const members = splitEnsemble(hourly, ensHourly, nowIso);
       const runs = [];
@@ -399,8 +428,12 @@ async function run({ auto = false } = {}) {
     lastRunAt = Date.now();
     render(out);
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    status(`Updated at ${at} · computed in ${secs} s${out.members ? ` with ${out.members.length} ensemble runs` : ''}`);
+    // when the weather was downloaded (it is reused for up to 30 min), not just when the models ran
+    const when = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const source = weatherAt === null ? 'Weather from your CSV file' : `Weather downloaded ${when(weatherAt)}`;
+    const ens = out.members ? ` · ${out.members.length} ensemble runs (downloaded ${clock(ensAt)})` : '';
+    status(`${source}${ens} · computed in ${secs} s`);
     showWarnings(extra);
   } catch (e) {
     console.error(e);
@@ -475,7 +508,9 @@ function render(out) {
   const recentFrom = Math.max(tUtc[0], (nowMs ?? end) - 12 * DAY);
   d.xRange = [localStr(recentFrom), localStr(end + 3 * HOUR)];
   out.ranges = { recent: d.xRange, all: [t[0], localStr(end + 3 * HOUR)] };
+  d.notesEl = $('chart-notes');
   drawChart($('chart'), d);
+  drawnNarrow = $('chart').clientWidth < 640;
   summarize(out, d, tUtc);
   $('chart-tools').hidden = false;
   $('tz-note').textContent = `Times in ${tzName()}.`;
@@ -555,14 +590,25 @@ function summarize(out, d, tUtc) {
 function initTheme() {
   const label = () => { $('theme').textContent = theme() === 'dark' ? 'Light' : 'Dark'; };
   label();
+  snowFor(theme());
   $('theme').addEventListener('click', () => {
     const next = theme() === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
     label();
+    snowFor(next);
     try { localStorage.setItem('pondice.theme', next); } catch { /* storage blocked */ }
     if (last) render(last);
   });
 }
+
+// ---------------------------------------------------------------- phone turned
+// The chart's phone layout (no legend, no end labels) is chosen when it is drawn: redraw when the
+// width crosses the threshold, e.g. when a phone is turned.
+let drawnNarrow = null, resizeTimer = null;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (last && ($('chart').clientWidth < 640) !== drawnNarrow) render(last); }, 200);
+});
 
 // ---------------------------------------------------------------- start
 setTitle();

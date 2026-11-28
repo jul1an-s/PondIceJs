@@ -2,7 +2,9 @@
 //
 // What the page remembers: the pond location, its settings and the run options.
 //  - Cookie "pondice" (this browser only; never sent anywhere but to this site's own static host,
-//    which ignores it). Measurements go to localStorage because they can outgrow a cookie.
+//    which ignores it).
+//  - Measurements: the samples in data/measurements.csv, unless the user typed their own; those go to
+//    sessionStorage (this tab only, deleted with it).
 //  - Share link: everything in the #fragment of the URL. Browsers never send the fragment to the
 //    server, so the location does not end up in the code, the repository or the host's logs.
 // A link's fragment wins over the cookie; the page then saves it to the cookie and removes it from
@@ -33,11 +35,37 @@ export function saveCookie(state) {
 
 export function clearCookie() {
   document.cookie = `${COOKIE}=; max-age=0; path=${cookiePath()}; SameSite=Lax`;
-  try { localStorage.removeItem(MEAS_KEY); } catch { /* storage blocked */ }
+  clearMeasurements();
 }
 
-export const loadMeasurements = () => { try { return localStorage.getItem(MEAS_KEY) ?? ''; } catch { return ''; } };
-export const saveMeasurements = (text) => { try { localStorage.setItem(MEAS_KEY, text); } catch { /* storage blocked */ } };
+/** The user's own measurements in this tab, or null for the samples. */
+export function loadMeasurements() {
+  try {
+    localStorage.removeItem(MEAS_KEY);                  // an earlier version kept them there
+    return sessionStorage.getItem(MEAS_KEY);
+  } catch { return null; }
+}
+export const saveMeasurements = (text) => { try { sessionStorage.setItem(MEAS_KEY, text); } catch { /* storage blocked */ } };
+export const clearMeasurements = () => { try { sessionStorage.removeItem(MEAS_KEY); } catch { /* storage blocked */ } };
+
+/**
+ * The sample measurements (data/measurements.csv: datetime_utc,ice_cm,kind,note) as lines of the
+ * measurement box, in the browser's local time.
+ */
+export async function loadSampleMeasurements(url = 'data/measurements.csv') {
+  const res = await fetch(url);
+  if (!res.ok) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  const lines = [];
+  for (const row of (await res.text()).split('\n').slice(1)) {
+    const m = row.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}),([0-9.]+),(\w+)/);
+    if (!m) continue;
+    const d = new Date(`${m[1]}T${m[2]}:${m[3]}:00Z`);
+    const t = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    lines.push(`${t}, ${m[4]}, ${m[5] === 'exact' ? 'exact' : 'min'}`);
+  }
+  return lines.join('\n');
+}
 
 // only the settings that differ from the defaults are stored or shared
 function compact(state) {

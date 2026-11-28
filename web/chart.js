@@ -74,7 +74,10 @@ function switchLine(t, v, med, switchAt, style) {
  */
 export function drawChart(div, d) {
   const C = THEMES[d.theme] ?? THEMES.dark;
-  const narrow = div.clientWidth < 640;          // phones: the end labels name the models, no legend
+  // Phones (portrait): no legend, no end labels and the axis titles flush with the panel's left edge, so
+  // the plot gets nearly the whole width; the cards above name the models by colour.
+  const narrow = div.clientWidth < 640;
+  const ML = narrow ? 34 : 54;                     // left margin: axis title + tick labels
   const t = d.time, traces = [], annotations = [];
   const sw = d.switchAt, end = t[t.length - 1];
 
@@ -101,11 +104,13 @@ export function drawChart(div, d) {
   for (const e of ends) {
     const y = Math.max(e.y, prev + 0.08 * ymax);
     prev = y;
-    // the label in text colour; the dot at the line's end in the series colour says which line it is
+    // the dot at the line's end in the series colour; next to it (not on phones) the value in text colour
     traces.push({ x: [e.x], y: [e.y], yaxis: 'y', mode: 'markers', marker: { size: 9, color: C[e.m], line: { width: 2, color: C.dotRing } },
       hoverinfo: 'skip', showlegend: false });
-    annotations.push({ x: e.x, y, yref: 'y', text: `<b>${e.y.toFixed(0)} cm</b> ${e.m}`, showarrow: false, xanchor: 'left', xshift: 9,
-      font: { size: 13, color: C.ink } });
+    if (!narrow) {
+      annotations.push({ x: e.x, y, yref: 'y', text: `<b>${e.y.toFixed(0)} cm</b> ${e.m}`, showarrow: false, xanchor: 'left', xshift: 9,
+        font: { size: 13, color: C.ink } });
+    }
   }
 
   // ---- air temperature (panel 2) ----
@@ -137,28 +142,44 @@ export function drawChart(div, d) {
   if (d.now) {
     shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: d.now, x1: end, y0: 0, y1: 1, fillcolor: C.future, line: { width: 0 }, layer: 'below' });
     shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: d.now, x1: d.now, y0: 0, y1: 1, line: { color: C.ink2, width: 1, dash: 'dot' } });
-    annotations.push({ x: d.now, y: 1, yref: 'paper', yanchor: 'bottom', text: 'now · forecast →', showarrow: false, xanchor: 'left', xshift: 4,
-      font: { size: 11, color: C.ink2 } });
+    // phones: a short label centred on the line, so it fits wherever "now" ends up after zooming
+    annotations.push({ x: d.now, y: 1, yref: 'paper', yanchor: 'bottom', showarrow: false, font: { size: 11, color: C.ink2 },
+      ...(narrow ? { text: 'now', xanchor: 'center' } : { text: 'now · forecast →', xanchor: 'left', xshift: 4 }) });
   }
-  if (d.members) {
-    annotations.push({ xref: 'paper', yref: 'paper', x: 0, y: 0.44, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 11, color: C.ink2 },
-      text: `Shaded: 8 of 10 likely outcomes (${d.members} ensemble runs). Dashed: their middle, after 48 h.` });
+  // notes on the bands: inside the chart, or below it on phones (d.notesEl), where they would not fit
+  const notes = [];
+  if (d.members) notes.push({ y: 0.44, yanchor: 'bottom', text: `Shaded: 8 of 10 likely outcomes (${d.members} ensemble runs). Dashed: their middle, after 48 h.` });
+  if (d.snowGroundNote) notes.push({ y: 0.16, yanchor: 'top', text: d.snowGroundNote });
+  if (!narrow) {
+    for (const n of notes) annotations.push({ xref: 'paper', yref: 'paper', x: 0, xanchor: 'left', showarrow: false, font: { size: 11, color: C.ink2 }, ...n });
   }
-  if (d.snowGroundNote) {
-    annotations.push({ xref: 'paper', yref: 'paper', x: 0, y: 0.16, xanchor: 'left', yanchor: 'top', showarrow: false, font: { size: 11, color: C.ink2 }, text: d.snowGroundNote });
+  if (d.notesEl) {
+    d.notesEl.textContent = narrow ? notes.map((n) => n.text.replace(/\.?$/, '.')).join(' ') : '';
+    d.notesEl.hidden = !(narrow && notes.length);
   }
   const axis = { gridcolor: C.grid, zeroline: false, linecolor: C.grid, tickfont: { color: C.ink2, size: 11 }, title: { font: { color: C.ink2, size: 12 }, standoff: 8 } };
+  const domains = { yaxis: [0.48, 1], yaxis2: [0.22, 0.42], yaxis3: [0, 0.16] };
+  const titles = { yaxis: 'Ice (cm)', yaxis2: 'Air (°C)', yaxis3: 'Snow (cm)' };
+  // Plotly places axis titles relative to the tick labels; on phones they are drawn as annotations at the
+  // div's left edge instead, in line with the status text above the chart
+  const title = (k) => (narrow ? { text: '' } : { ...axis.title, text: titles[k] });
+  if (narrow) {
+    for (const k of Object.keys(titles)) {
+      annotations.push({ xref: 'paper', yref: 'paper', x: 0, xanchor: 'left', xshift: -ML, y: (domains[k][0] + domains[k][1]) / 2,
+        yanchor: 'middle', textangle: -90, text: titles[k], showarrow: false, borderpad: 0, font: { color: C.ink2, size: 12 } });
+    }
+  }
   const layout = {
     autosize: true, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
     font: { family: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif', color: C.ink },
-    margin: { l: narrow ? 40 : 54, r: narrow ? 108 : 104, t: narrow ? 24 : 44, b: 34 }, hovermode: 'x unified',
+    margin: { l: ML, r: narrow ? 12 : 104, t: narrow ? 24 : 44, b: 34 }, hovermode: 'x unified',
     hoverlabel: { bgcolor: C.hoverBg, bordercolor: C.grid, font: { color: C.ink, size: 12 } },
     showlegend: !narrow, legend: { orientation: 'h', traceorder: 'normal', x: 0, y: 1.06, yanchor: 'bottom', font: { size: 12, color: C.ink }, bgcolor: 'rgba(0,0,0,0)' },
     xaxis: { type: 'date', anchor: 'y3', range: d.xRange, showgrid: false, linecolor: C.grid, tickfont: { color: C.ink2, size: 11 },
       tickformat: '%b %d', hoverformat: '%a %b %d, %H:%M', showspikes: true, spikemode: 'across', spikethickness: 1, spikecolor: C.ink2, spikedash: 'dot' },
-    yaxis: { ...axis, domain: [0.48, 1], range: [-0.3, ymax * 1.15], title: { ...axis.title, text: 'Ice (cm)' } },
-    yaxis2: { ...axis, domain: [0.22, 0.42], title: { ...axis.title, text: 'Air (°C)' }, zeroline: true, zerolinecolor: C.zero, zerolinewidth: 1 },
-    yaxis3: { ...axis, domain: [0, 0.16], range: [0, Math.max(3, sdMax * 1.3)], title: { ...axis.title, text: 'Snow (cm)' } },
+    yaxis: { ...axis, domain: domains.yaxis, range: [-0.3, ymax * 1.15], title: title('yaxis') },
+    yaxis2: { ...axis, domain: domains.yaxis2, title: title('yaxis2'), zeroline: true, zerolinecolor: C.zero, zerolinewidth: 1 },
+    yaxis3: { ...axis, domain: domains.yaxis3, range: [0, Math.max(3, sdMax * 1.3)], title: title('yaxis3') },
     shapes, annotations,
   };
   const config = { responsive: true, displaylogo: false, displayModeBar: narrow ? false : 'hover',

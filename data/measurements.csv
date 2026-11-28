@@ -1,0 +1,3 @@
+datetime_utc,ice_cm,kind,note
+2026-11-25 12:58,2.5,exact,"Forest pond, 13:58 local time (CET). Used to fit the wind factor (0.1)."
+2026-01-22 22:00,20,minimum,"Forest pond, last winter: at least 20 cm at 23:00 local time (CET). Lower bound."
