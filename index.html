@@ -48,6 +48,15 @@
     <p>Click on the map in the settings below to place it, or open a link someone shared with you.</p>
   </section>
 
+  <section id="uncertainty" class="panel toggle-card">
+    <label class="toggle">
+      <input id="run-ensemble" type="checkbox" role="switch">
+      <span class="track" aria-hidden="true"><span class="thumb"></span></span>
+      <span class="toggle-text"><b>How sure is the forecast?</b>
+        <small>Shows a shaded band: 8 of 10 likely outcomes from 40 extra runs with the ensemble forecast.</small></span>
+    </label>
+  </section>
+
   <section id="results" class="panel">
     <div id="status" class="status"></div>
     <div id="error" class="error" hidden></div>
@@ -65,17 +74,7 @@
     <summary>Settings <span class="note">location, pond, forecast</span></summary>
 
     <h3>Location</h3>
-    <div class="map-row">
-      <div id="map" aria-label="Map: click to place the pond"></div>
-      <div class="toggle-card">
-        <label class="toggle">
-          <input id="run-ensemble" type="checkbox" role="switch">
-          <span class="track" aria-hidden="true"><span class="thumb"></span></span>
-          <span class="toggle-text"><b>How sure is the forecast?</b>
-            <small>Shows a shaded band: 8 of 10 likely outcomes from 40 extra runs with the ensemble forecast.</small></span>
-        </label>
-      </div>
-    </div>
+    <div id="map" aria-label="Map: click to place the pond"></div>
     <div class="grid3">
       <label>Name <input id="loc-name" type="text" maxlength="80" placeholder="e.g. Forest pond"></label>
       <label>Latitude <input id="loc-lat" type="number" step="0.00001" min="-90" max="90"></label>
@@ -115,10 +114,12 @@
 
     <details id="measure">
       <summary>Ice measurements</summary>
-      <textarea id="measurements" rows="4" spellcheck="false" placeholder="2026-11-26 08:00, 3, exact&#10;2026-11-28 09:30, 5, min"></textarea>
+      <textarea id="measurements" rows="4" spellcheck="false" placeholder="2026-11-26 08:00, 3, exact&#10;2026-11-28 09:30, 5, min&#10;2026-11-29 14:00, 3.5 °C, 0.3 m"></textarea>
       <p class="note" id="measure-note"></p>
-      <p class="note">One per line: date and local time, ice thickness in cm, <code>exact</code> or <code>min</code>
-        (at least that thick). <button type="button" id="samples" class="link" hidden>Show the samples again</button></p>
+      <p class="note">One per line: date and local time, then either the ice thickness in cm with <code>exact</code>
+        or <code>min</code> (at least that thick), or a water temperature in °C with the depth below the water surface
+        (default 0.1 m): <code>2026-11-29 14:00, 3.5 °C, 0.3 m</code>. Water temperatures add a panel with both models
+        at that depth. <button type="button" id="samples" class="link" hidden>Show the samples again</button></p>
       <button type="button" id="download" class="pill quiet">Download the results (CSV)</button>
     </details>
   </details>

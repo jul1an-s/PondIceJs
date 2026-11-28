@@ -70,7 +70,8 @@ function switchLine(t, v, med, switchAt, style) {
  * @param {object} d  {theme: 'dark' | 'light', time: local time strings, now, switchAt, xRange: [a, b],
  *   ice: {FLake, Simstrat} (cm), iceBand: {FLake, Simstrat: {lo, med, hi}} | null,
  *   snowOnIce: {Simstrat, FLake?} (cm), snowOnIceBand: {Simstrat, FLake?} | null,
- *   air (degC), airBand, snowGround (cm), snowGroundBand, snowGroundNote, measurements: [{t, cm, kind}], members}
+ *   air (degC), airBand, snowGround (cm), snowGroundBand, snowGroundNote, measurements: [{t, cm, kind}], members,
+ *   water: {depth (m), FLake, Simstrat (degC at that depth), measurements: [{t, C, depth}]} | null (adds a panel)}
  */
 export function drawChart(div, d) {
   const C = THEMES[d.theme] ?? THEMES.dark;
@@ -137,7 +138,23 @@ export function drawChart(div, d) {
     sdMax = Math.max(sdMax, maxOf(v));
   }
 
+  // ---- water temperature (panel 4, only with water measurements): both models at the measured depth ----
+  if (d.water) {
+    const w = d.water;
+    for (const m of ['Simstrat', 'FLake']) {
+      traces.push({ x: t, y: w[m], yaxis: 'y4', mode: 'lines', name: `${m}, water at ${w.depth} m`, showlegend: false,
+        line: { color: C[m], width: 2, ...SMOOTH }, hovertemplate: `${m} water: %{y:.1f} °C<extra></extra>` });
+    }
+    traces.push({ x: w.measurements.map((x) => x.t), y: w.measurements.map((x) => x.C), customdata: w.measurements.map((x) => x.depth),
+      yaxis: 'y4', mode: 'markers', name: 'Water measured', marker: { symbol: 'circle', size: 10, color: C.marker, line: { width: 0 } },
+      hovertemplate: 'measured %{y} °C at %{customdata} m<extra></extra>' });
+  }
+
   // ---- layout ----
+  // panel heights (fractions of the plot): ice, [water,] air, snow
+  const domains = d.water
+    ? { yaxis: [0.56, 1], yaxis4: [0.39, 0.51], yaxis2: [0.2, 0.33], yaxis3: [0, 0.14] }
+    : { yaxis: [0.48, 1], yaxis2: [0.22, 0.42], yaxis3: [0, 0.16] };
   const shapes = [];
   if (d.now) {
     shapes.push({ type: 'rect', xref: 'x', yref: 'paper', x0: d.now, x1: end, y0: 0, y1: 1, fillcolor: C.future, line: { width: 0 }, layer: 'below' });
@@ -148,8 +165,14 @@ export function drawChart(div, d) {
   }
   // notes on the bands: inside the chart, or below it on phones (d.notesEl), where they would not fit
   const notes = [];
-  if (d.members) notes.push({ y: 0.44, yanchor: 'bottom', text: `Shaded: 8 of 10 likely outcomes (${d.members} ensemble runs). Dashed: their middle, after 48 h.` });
-  if (d.snowGroundNote) notes.push({ y: 0.16, yanchor: 'top', text: d.snowGroundNote });
+  const below = d.water ? domains.yaxis4 : domains.yaxis2;          // the panel under the ice
+  if (d.members) notes.push({ y: (below[1] + domains.yaxis[0]) / 2 - 0.02, yanchor: 'bottom', text: `Shaded: 8 of 10 likely outcomes (${d.members} ensemble runs). Dashed: their middle, after 48 h.` });
+  if (d.snowGroundNote) notes.push({ y: domains.yaxis3[1], yanchor: 'top', text: d.snowGroundNote });
+  if (d.water) {
+    annotations.push({ xref: 'paper', yref: 'paper', x: 0, xanchor: 'left', xshift: 4, y: domains.yaxis4[1], yanchor: 'top', showarrow: false,
+      font: { size: 11, color: C.ink2 },
+      text: narrow ? `Models at ${d.water.depth} m` : `Models at ${d.water.depth} m below the water surface${d.members ? ' (normal forecast)' : ''}` });
+  }
   if (!narrow) {
     for (const n of notes) annotations.push({ xref: 'paper', yref: 'paper', x: 0, xanchor: 'left', showarrow: false, font: { size: 11, color: C.ink2 }, ...n });
   }
@@ -158,8 +181,7 @@ export function drawChart(div, d) {
     d.notesEl.hidden = !(narrow && notes.length);
   }
   const axis = { gridcolor: C.grid, zeroline: false, linecolor: C.grid, tickfont: { color: C.ink2, size: 11 }, title: { font: { color: C.ink2, size: 12 }, standoff: 8 } };
-  const domains = { yaxis: [0.48, 1], yaxis2: [0.22, 0.42], yaxis3: [0, 0.16] };
-  const titles = { yaxis: 'Ice (cm)', yaxis2: 'Air (°C)', yaxis3: 'Snow (cm)' };
+  const titles = { yaxis: 'Ice (cm)', yaxis2: 'Air (°C)', yaxis3: 'Snow (cm)', ...(d.water ? { yaxis4: 'Water (°C)' } : {}) };
   // Plotly places axis titles relative to the tick labels; on phones they are drawn as annotations at the
   // div's left edge instead, in line with the status text above the chart
   const title = (k) => (narrow ? { text: '' } : { ...axis.title, text: titles[k] });
@@ -180,6 +202,7 @@ export function drawChart(div, d) {
     yaxis: { ...axis, domain: domains.yaxis, range: [-0.3, ymax * 1.15], title: title('yaxis') },
     yaxis2: { ...axis, domain: domains.yaxis2, title: title('yaxis2'), zeroline: true, zerolinecolor: C.zero, zerolinewidth: 1 },
     yaxis3: { ...axis, domain: domains.yaxis3, range: [0, Math.max(3, sdMax * 1.3)], title: title('yaxis3') },
+    ...(d.water ? { yaxis4: { ...axis, domain: domains.yaxis4, title: title('yaxis4'), rangemode: 'tozero' } } : {}),
     shapes, annotations,
   };
   const config = { responsive: true, displaylogo: false, displayModeBar: narrow ? false : 'hover',

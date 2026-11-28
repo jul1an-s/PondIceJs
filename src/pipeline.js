@@ -24,7 +24,8 @@ const toMs = (s) => Date.parse(s.replace(' ', 'T').slice(0, 16) + ':00Z');
  *   fixSimstratSnow: Simstrat 3.0.1 can leave snow on open water, which then heats up without limit
  *   (kept by default). true removes that snow (see simstrat.js iceUpdate).
  * @returns {object} {time: ['YYYY-MM-DD HH:MM', ...] hourly start..stop (UTC),
- *   flake: {ice, snow, Ts, Tb, Tm} (m, degC; null where the model has no value),
+ *   flake: {ice, snow, Ts, Tb, Tm, hML, CT} (m, degC; null where the model has no value; hML mixed-layer
+ *          depth and CT shape factor of the temperature profile, see src/water.js),
  *   simstrat: {ice, blackIce, whiteIce, snow, depths, T: [per depth]}, inputs, raw}
  */
 export function runPond(hourly, run) {
@@ -40,12 +41,13 @@ export function runPond(hourly, run) {
   const idx = (ms) => { const k = Math.round((ms - t0) / HOUR_MS); return k >= 0 && k < n ? k : -1; };
 
   // FLake: row i of output.dat is the state at the time of meteo row i (LakeEnsemblR read_flake_out)
-  const flake = { ice: blank(), snow: blank(), Ts: blank(), Tb: blank(), Tm: blank() };
+  const flake = { ice: blank(), snow: blank(), Ts: blank(), Tb: blank(), Tm: blank(), hML: blank(), CT: blank() };
   inputs.flake.datetime.forEach((dt, i) => {
     const k = idx(toMs(dt));
     if (k < 0) return;
     flake.ice[k] = fl.H_ice[i]; flake.snow[k] = fl.H_snow[i];
     flake.Ts[k] = fl.Ts[i]; flake.Tb[k] = fl.Tb[i]; flake.Tm[k] = fl.Tm[i];
+    flake.hML[k] = fl.h_ML[i]; flake.CT[k] = fl.C_T[i];
   });
 
   // Simstrat: output time in days since Jan 1 of the start year, rounded to the time step

@@ -49,20 +49,24 @@ export const saveMeasurements = (text) => { try { sessionStorage.setItem(MEAS_KE
 export const clearMeasurements = () => { try { sessionStorage.removeItem(MEAS_KEY); } catch { /* storage blocked */ } };
 
 /**
- * The sample measurements (data/measurements.csv: datetime_utc,ice_cm,kind,note) as lines of the
- * measurement box, in the browser's local time.
+ * The sample measurements (data/measurements.csv: ice; data/water_temperatures.csv: water temperature)
+ * as lines of the measurement box, in the browser's local time.
  */
-export async function loadSampleMeasurements(url = 'data/measurements.csv') {
-  const res = await fetch(url);
-  if (!res.ok) return '';
+export async function loadSampleMeasurements() {
   const pad = (n) => String(n).padStart(2, '0');
+  const local = (date, h, min) => {
+    const d = new Date(`${date}T${h}:${min}:00Z`);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const rows = async (url) => { const r = await fetch(url); return r.ok ? (await r.text()).split('\n').slice(1) : []; };
   const lines = [];
-  for (const row of (await res.text()).split('\n').slice(1)) {
+  for (const row of await rows('data/measurements.csv')) {           // datetime_utc,ice_cm,kind,note
     const m = row.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}),([0-9.]+),(\w+)/);
-    if (!m) continue;
-    const d = new Date(`${m[1]}T${m[2]}:${m[3]}:00Z`);
-    const t = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    lines.push(`${t}, ${m[4]}, ${m[5] === 'exact' ? 'exact' : 'min'}`);
+    if (m) lines.push(`${local(m[1], m[2], m[3])}, ${m[4]}, ${m[5] === 'exact' ? 'exact' : 'min'}`);
+  }
+  for (const row of await rows('data/water_temperatures.csv')) {     // datetime_utc,water_C,depth_m,note
+    const m = row.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}),(-?[0-9.]+),([0-9.]+)/);
+    if (m) lines.push(`${local(m[1], m[2], m[3])}, ${m[4]} °C, ${m[5]} m`);
   }
   return lines.join('\n');
 }

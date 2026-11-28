@@ -11,6 +11,7 @@ import { lerMeanDepth } from '../src/prep/lakeensemblr.js';
 import { runPond, iceTable } from '../src/pipeline.js';
 import { warnings } from '../src/warn.js';
 import { snowFor } from './snow.js';
+import { waterAt } from '../src/water.js';
 import { BLANK, sanitize, loadCookie, saveCookie, clearCookie, toHash, fromHash, loadMeasurements, saveMeasurements,
   clearMeasurements, loadSampleMeasurements } from './state.js';
 import { drawChart, setRange } from './chart.js';
@@ -270,12 +271,24 @@ function initRun() {
 }
 
 // ---------------------------------------------------------------- measurements
+// One per line, local time:
+//   ice:   "2026-11-25 13:58, 2.5, exact"   (or "2.5 cm"; "min" for "at least")
+//   water: "2026-11-29 14:00, 3.5 °C, 0.3 m" (°C or C; depth below the water surface, default 0.1 m)
+const WATER_DEPTH = 0.1;
+const num = (x) => Number(x.replace(',', '.'));
 function parseMeasurements(text) {
   const out = [];
   for (const line of text.split('\n')) {
-    const m = line.trim().match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}):(\d{2}))?\s*[,;\t ]\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:[,;\t ]\s*(\w+))?/);
+    const m = line.trim().match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}):(\d{2}))?\s*[,;\t ]\s*(-?[0-9]+(?:[.,][0-9]+)?)\s*(°\s*C|cm|C)?\s*(?:[,;\t ]\s*(.*))?$/i);
     if (!m) continue;
-    out.push({ t: `${m[1]} ${pad(m[2] ?? 12)}:${m[3] ?? '00'}`, cm: Number(m[4].replace(',', '.')), kind: /^min|^least|^>/i.test(m[5] ?? '') ? 'min' : 'exact' });
+    const t = `${m[1]} ${pad(m[2] ?? 12)}:${m[3] ?? '00'}`, rest = (m[6] ?? '').trim();
+    if (m[5] && !/^cm$/i.test(m[5])) {
+      const dm = rest.match(/^([0-9]+(?:[.,][0-9]+)?)\s*(cm|m)?\b/i);
+      const depth = dm ? num(dm[1]) * (/^cm$/i.test(dm[2] ?? '') ? 0.01 : 1) : WATER_DEPTH;
+      out.push({ t, C: num(m[4]), depth: Math.round(depth * 100) / 100, kind: 'water' });
+    } else {
+      out.push({ t, cm: num(m[4]), kind: /^min|^least|^>/i.test(rest) ? 'min' : 'exact' });
+    }
   }
   return out;
 }
@@ -371,6 +384,7 @@ async function run({ auto = false } = {}) {
   running = true;
   $('welcome').hidden = true;
   $('results').hidden = false;
+  $('uncertainty').hidden = false;
   $('run-btn').disabled = true;
   const t0 = performance.now();
   try {
@@ -477,9 +491,15 @@ function render(out) {
     ice: { FLake: col(table, 'ice_cm_FLake'), Simstrat: col(table, 'ice_cm_Simstrat') },
     snowOnIce: { Simstrat: col(table, 'snow_cm_Simstrat'), ...(flakeSnow ? { FLake: res.flake.snow.map((v) => (v === null ? null : 100 * v)) } : {}) },
     air: hv('temperature_2m'), snowGround: hv('snow_depth', (x) => 100 * x),
-    measurements: parseMeasurements($('measurements').value).filter((m) => m.t >= t[0] && m.t <= t.at(-1)),
-    snowGroundNote: '',
+    measurements: [], snowGroundNote: '', water: null,
   };
+  const measured = parseMeasurements($('measurements').value).filter((m) => m.t >= t[0] && m.t <= t.at(-1));
+  d.measurements = measured.filter((m) => m.kind !== 'water');
+  const water = measured.filter((m) => m.kind === 'water').sort((a, b) => (a.t < b.t ? -1 : 1));
+  if (water.length) {
+    const depth = water.at(-1).depth;                // the models at the depth of the latest measurement
+    d.water = { depth, ...waterAt(res, depth), measurements: water };
+  }
   if (members) {
     d.members = Object.keys(out.ens).length;
     d.switchAt = localStr(nowMs + SWITCH_HOURS * HOUR);
@@ -509,6 +529,7 @@ function render(out) {
   d.xRange = [localStr(recentFrom), localStr(end + 3 * HOUR)];
   out.ranges = { recent: d.xRange, all: [t[0], localStr(end + 3 * HOUR)] };
   d.notesEl = $('chart-notes');
+  $('chart').classList.toggle('with-water', !!d.water);   // a fourth panel needs more height
   drawChart($('chart'), d);
   drawnNarrow = $('chart').clientWidth < 640;
   summarize(out, d, tUtc);
@@ -621,4 +642,4 @@ initMeasurements();
 initChartTools();
 initMap();
 if (state.lat !== null) run();
-else { $('welcome').hidden = false; $('results').hidden = true; $('setup').open = true; }
+else { $('welcome').hidden = false; $('results').hidden = true; $('uncertainty').hidden = true; $('setup').open = true; }
